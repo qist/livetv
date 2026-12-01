@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -50,6 +49,7 @@ func FetchChannelPlaylist(youtubeURL string, proxy bool) (string, error) {
 	liveM3U8, err := GetYoutubeLiveM3U8(cacheKey)
 	if err != nil {
 		call.err = err
+		recordChannelPlaylistStatus(cacheKey, err)
 		return "", err
 	}
 
@@ -65,11 +65,13 @@ func FetchChannelPlaylist(youtubeURL string, proxy bool) (string, error) {
 	}
 	if err != nil {
 		call.err = err
+		recordChannelPlaylistStatus(cacheKey, err)
 		return "", err
 	}
 
 	call.m3u8Body = m3u8Body
 	global.M3U8Cache.Set(cacheKey, m3u8Body, 3*time.Second)
+	recordChannelPlaylistStatus(cacheKey, nil)
 	return applyProxy(m3u8Body, proxy)
 }
 
@@ -89,6 +91,22 @@ func applyProxy(body string, proxy bool) (string, error) {
 	return M3U8Process(body, BuildTsProxyPrefix(baseUrl)), nil
 }
 
+// UpstreamStatusError carries the upstream HTTP status so callers can
+// classify failures (auth required, not found, ...) while still matching
+// global.ErrUpstreamStatus via errors.Is.
+type UpstreamStatusError struct {
+	Code   int
+	Status string
+}
+
+func (e *UpstreamStatusError) Error() string {
+	return "upstream error status: " + e.Status
+}
+
+func (e *UpstreamStatusError) Is(target error) bool {
+	return target == global.ErrUpstreamStatus
+}
+
 func fetchRawM3U8(liveM3U8 string) (string, error) {
 	resp, err := global.PlaylistHTTPClient.Get(liveM3U8)
 	if err != nil {
@@ -98,7 +116,7 @@ func fetchRawM3U8(liveM3U8 string) (string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
 		log.Println("upstream status:", resp.Status)
-		return "", fmt.Errorf("%w: %s", global.ErrUpstreamStatus, resp.Status)
+		return "", &UpstreamStatusError{Code: resp.StatusCode, Status: resp.Status}
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.HasPrefix(contentType, "video/") && !strings.Contains(contentType, "mpegurl") {

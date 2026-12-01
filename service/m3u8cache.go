@@ -70,9 +70,10 @@ func LoadChannelCache() {
 	for _, v := range channels {
 		channelURL := NormalizeYoutubeURL(v.URL)
 		log.Println("caching", channelURL)
-		_, err := GetYoutubeLiveM3U8(channelURL)
-		if err != nil {
-			log.Println(err)
+		// Full check (resolve + fetch playlist) so channel statuses are
+		// populated right after startup instead of waiting for the cron job.
+		if err := CheckChannelNow(v.URL, v.Proxy); err != nil {
+			log.Println("[status check]", channelURL, err)
 			continue
 		}
 		log.Println(channelURL, "cached")
@@ -133,9 +134,11 @@ func UpdateURLCache() {
 		if err != nil {
 			log.Println(err)
 			count := recordChannelFailure(channelURL)
+			recordChannelPlaylistStatus(channelURL, err)
 			log.Println("channel failure count:", channelURL, count)
 		} else {
 			clearChannelFailure(channelURL)
+			SetChannelStatus(channelURL, ChannelStatusOK, "")
 			log.Println(channelURL, "cached")
 		}
 	}

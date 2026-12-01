@@ -63,6 +63,7 @@
               <th>Live</th>
               <th>M3U8</th>
               <th>Proxy</th>
+              <th>Status</th>
               <th></th>
           </tr>
           {{range .Channels}}
@@ -74,10 +75,12 @@
               <td>{{.URL}}</td>
               <td>{{.M3U8}}</td>
               <td>{{ if .Proxy }}<span class="glyphicon glyphicon-ok" aria-hidden="true"></span>{{ end }}</td>
+              <td class="channel-status" {{ if ne .ID 0 }}data-channel-id="{{.ID}}"{{ end }}></td>
               <td>
                 {{ if ne .ID 0 }}
                   <a href="#" class="edit-channel" data-id="{{.ID}}" data-name="{{.Name}}" data-customid="{{.CustomID}}" data-group="{{ if .GroupName }}{{.GroupName}}{{ else }}youtube{{ end }}" data-url="{{.URL}}" data-proxy="{{.Proxy}}"><span class="glyphicon glyphicon-edit" aria-hidden="true"></span></a>
                   <a href="/api/delchannel?id={{.ID}}"><span class="glyphicon glyphicon-trash" aria-hidden="true"></span></a>
+                  <a href="#" class="check-channel" data-id="{{.ID}}" title="Check status now"><span class="glyphicon glyphicon-refresh" aria-hidden="true"></span></a>
                 {{ end }}
               </td>
           </tr>
@@ -253,6 +256,44 @@
       $("#channel-cancel-btn").click(function(){
         resetChannelForm();
       });
+      var statusLabels = {
+        ok:       { text: "OK" },
+        auth:     { text: "Auth required" },
+        not_found:{ text: "Not found" },
+        error:    { text: "Error" },
+        unknown:  { text: "Unknown" }
+      };
+      function renderStatus($td, info) {
+        var meta = statusLabels[info.status] || statusLabels.unknown;
+        var tip = meta.text;
+        if (info.message) { tip += ": " + info.message; }
+        if (info.checked_at) { tip += " (" + info.checked_at + ")"; }
+        $td.html('<span class="status-dot status-' + info.status + '"></span><span class="status-text">' + meta.text + '</span>');
+        $td.attr("title", tip);
+      }
+      function loadChannelStatus() {
+        $.getJSON("/api/channel_status", function(data) {
+          $.each(data.channels || [], function(i, ch) {
+            var $td = $('.channel-status[data-channel-id="' + ch.id + '"]');
+            if ($td.length) { renderStatus($td, ch); }
+          });
+        });
+      }
+      $(document).on("click", ".check-channel", function(e){
+        e.preventDefault();
+        var id = $(this).attr("data-id");
+        var $td = $('.channel-status[data-channel-id="' + id + '"]');
+        $td.closest("tr").addClass("status-checking");
+        $td.html('<span class="status-dot status-unknown"></span><span class="status-text">...</span>');
+        $.getJSON("/api/channel_status/check?id=" + id, function(data) {
+          $td.closest("tr").removeClass("status-checking");
+          renderStatus($td, data);
+        }).fail(function() {
+          $td.closest("tr").removeClass("status-checking");
+        });
+      });
+      loadChannelStatus();
+      setInterval(loadChannelStatus, 30000);
     </script>
   </body>
 </html>

@@ -81,6 +81,8 @@ func Register(r *gin.Engine) {
 	r.POST("/api/newchannel", handler.NewChannelHandler)
 	r.POST("/api/updchannel", handler.UpdateChannelHandler)
 	r.GET("/api/delchannel", handler.DeleteChannelHandler)
+	r.GET("/api/channel_status", handler.ChannelStatusHandler)
+	r.POST("/api/channel_status/check", handler.ChannelStatusCheckHandler)
 	r.POST("/api/updconfig", handler.UpdateConfigHandler)
 	r.GET("/log", handler.LogHandler)
 	r.GET("/login", handler.LoginViewHandler)

@@ -576,6 +576,86 @@ func UpdateConfigHandler(c *gin.Context) {
 	c.Redirect(http.StatusFound, "/")
 }
 
+type channelStatusEntry struct {
+	ID        uint   `json:"id"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Status    string `json:"status"`
+	Message   string `json:"message"`
+	CheckedAt string `json:"checked_at"`
+}
+
+func ChannelStatusHandler(c *gin.Context) {
+	if sessions.Default(c).Get("logined") != true {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	channelModels, err := service.GetAllChannel()
+	if err != nil {
+		log.Println(err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	entries := make([]channelStatusEntry, 0, len(channelModels))
+	for _, v := range channelModels {
+		info := service.EffectiveChannelStatus(service.NormalizeYoutubeURL(v.URL))
+		entries = append(entries, channelStatusEntry{
+			ID:        v.ID,
+			Name:      v.Name,
+			URL:       v.URL,
+			Status:    info.Status,
+			Message:   info.Message,
+			CheckedAt: info.CheckedAt.Format("2006-01-02 15:04:05"),
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"channels": entries})
+}
+
+func ChannelStatusCheckHandler(c *gin.Context) {
+	if sessions.Default(c).Get("logined") != true {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	idStr := strings.TrimSpace(c.Query("id"))
+	if idStr == "" {
+		// Check all channels in the background; poll /api/channel_status for results.
+		go func() {
+			channelModels, err := service.GetAllChannel()
+			if err != nil {
+				log.Println(err.Error())
+				return
+			}
+			for _, v := range channelModels {
+				if err := service.CheckChannelNow(v.URL, v.Proxy); err != nil {
+					log.Println("[status check]", service.NormalizeYoutubeURL(v.URL), err)
+				}
+			}
+			log.Println("[status check] all channels checked")
+		}()
+		c.JSON(http.StatusOK, gin.H{"started": true})
+		return
+	}
+	chID := util.String2Uint(idStr)
+	if chID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "empty id"})
+		return
+	}
+	ch, err := service.GetChannel(chID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	// The outcome (including the error) is recorded via the channel status registry.
+	_ = service.CheckChannelNow(ch.URL, ch.Proxy)
+	info := service.EffectiveChannelStatus(service.NormalizeYoutubeURL(ch.URL))
+	c.JSON(http.StatusOK, gin.H{
+		"id":         ch.ID,
+		"status":     info.Status,
+		"message":    info.Message,
+		"checked_at": info.CheckedAt.Format("2006-01-02 15:04:05"),
+	})
+}
+
 func looksLikeNetscapeCookies(content string) bool {
 	if strings.HasPrefix(strings.TrimSpace(content), "# Netscape HTTP Cookie File") {
 		return true

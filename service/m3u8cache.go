@@ -14,7 +14,7 @@ var expireRegex = regexp.MustCompile(`/expire/(\d+)/`)
 
 // Channel failure tracking
 var (
-	channelMu       sync.Mutex
+	channelStateMu  sync.Mutex
 	channelFailures = make(map[string]int)
 	failedChannels  = make(map[string]time.Time)
 )
@@ -25,6 +25,41 @@ const (
 	// Refresh cached URLs this long before their expire timestamp.
 	urlCacheRefreshAhead = 30 * time.Minute
 )
+
+// channelInCooldown reports whether a channel recently failed too many times
+// and should not be re-resolved yet. Expired cooldowns are cleaned up here.
+func channelInCooldown(cacheKey string) bool {
+	channelStateMu.Lock()
+	defer channelStateMu.Unlock()
+	failTime, failed := failedChannels[cacheKey]
+	if !failed {
+		return false
+	}
+	if time.Since(failTime) >= failureCooldown {
+		delete(failedChannels, cacheKey)
+		delete(channelFailures, cacheKey)
+		return false
+	}
+	return true
+}
+
+func recordChannelFailure(cacheKey string) int {
+	channelStateMu.Lock()
+	defer channelStateMu.Unlock()
+	channelFailures[cacheKey]++
+	if channelFailures[cacheKey] >= maxFailures {
+		log.Println("channel failed too many times, putting in cooldown:", cacheKey)
+		failedChannels[cacheKey] = time.Now()
+	}
+	return channelFailures[cacheKey]
+}
+
+func clearChannelFailure(cacheKey string) {
+	channelStateMu.Lock()
+	defer channelStateMu.Unlock()
+	delete(channelFailures, cacheKey)
+	delete(failedChannels, cacheKey)
+}
 
 func LoadChannelCache() {
 	channels, err := GetAllChannel()
@@ -79,13 +114,9 @@ func UpdateURLCache() {
 	}
 	for _, v := range channels {
 		channelURL := NormalizeYoutubeURL(v.URL)
-		if failTime, failed := failedChannels[channelURL]; failed {
-			if time.Since(failTime) < failureCooldown {
-				log.Println("skipping failed channel (cooldown):", channelURL)
-				continue
-			}
-			delete(failedChannels, channelURL)
-			delete(channelFailures, channelURL)
+		if channelInCooldown(channelURL) {
+			log.Println("skipping failed channel (cooldown):", channelURL)
+			continue
 		}
 
 		// Drop URLs that are expired or about to expire so the refresh below
@@ -101,16 +132,10 @@ func UpdateURLCache() {
 		_, err := GetYoutubeLiveM3U8(channelURL)
 		if err != nil {
 			log.Println(err)
-			channelFailures[channelURL]++
-			log.Println("channel failure count:", channelURL, channelFailures[channelURL])
-
-			if channelFailures[channelURL] >= maxFailures {
-				log.Println("channel failed too many times, putting in cooldown:", channelURL)
-				failedChannels[channelURL] = time.Now()
-			}
+			count := recordChannelFailure(channelURL)
+			log.Println("channel failure count:", channelURL, count)
 		} else {
-			delete(channelFailures, channelURL)
-			delete(failedChannels, channelURL)
+			clearChannelFailure(channelURL)
 			log.Println(channelURL, "cached")
 		}
 	}
@@ -135,7 +160,9 @@ func ResetYtdlCaches() {
 		global.URLCache.Delete(k)
 		return true
 	})
+	channelStateMu.Lock()
 	channelFailures = make(map[string]int)
 	failedChannels = make(map[string]time.Time)
+	channelStateMu.Unlock()
 	resetYtdlFailureState()
 }

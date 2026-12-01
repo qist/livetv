@@ -51,6 +51,10 @@ func GetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 		log.Println("skip yt-dlp retry during backoff", normalizedURL)
 		return "", cachedErr
 	}
+	if channelInCooldown(normalizedURL) {
+		log.Println("skip yt-dlp for failed channel (cooldown)", normalizedURL)
+		return "", fmt.Errorf("channel in failure cooldown: %s", normalizedURL)
+	}
 
 	call, waiting := getOrCreateYtdlCall(normalizedURL)
 	if waiting {
@@ -69,14 +73,14 @@ func GetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 	if call.err != nil {
 		log.Println(call.err)
 		log.Println("[YTDL]", call.liveURL)
-		if shouldBackoffYtdl(call.err) {
-			setYtdlFailure(normalizedURL, call.err)
-		} else {
-			clearYtdlFailure(normalizedURL)
-		}
+		// Back off for any failure so a dead channel is not re-resolved on
+		// every viewer request; persistent failures escalate to a cooldown.
+		setYtdlFailure(normalizedURL, call.err)
+		recordChannelFailure(normalizedURL)
 		return "", call.err
 	}
 	clearYtdlFailure(normalizedURL)
+	clearChannelFailure(normalizedURL)
 	global.URLCache.Store(normalizedURL, call.liveURL)
 	return call.liveURL, nil
 }
@@ -242,15 +246,6 @@ func resetYtdlFailureState() {
 	defer ytdlCallMu.Unlock()
 	ytdlInflightCalls = make(map[string]*ytdlCall)
 	ytdlFailures = make(map[string]ytdlFailure)
-}
-
-func shouldBackoffYtdl(err error) bool {
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "http error 429") ||
-		strings.Contains(message, "too many requests") ||
-		strings.Contains(message, "sign in to confirm") ||
-		strings.Contains(message, "not a bot") ||
-		strings.Contains(message, "visitor data")
 }
 
 func buildYtdlError(waitErr error, stderrBytes []byte) error {

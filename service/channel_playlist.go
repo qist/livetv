@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -53,6 +55,14 @@ func FetchChannelPlaylist(youtubeURL string, proxy bool) (string, error) {
 
 	// 始终拉取原始 M3U8 缓存
 	m3u8Body, err := fetchRawM3U8(liveM3U8)
+	if errors.Is(err, global.ErrUpstreamStatus) {
+		// 上游拒绝了缓存的直播地址（如 403/410，URL 已过期）：清缓存强制重新解析一次
+		log.Println("upstream rejected cached url, re-resolving", cacheKey)
+		InvalidateYoutubeLiveM3U8(cacheKey)
+		if liveM3U8, err = GetYoutubeLiveM3U8(cacheKey); err == nil {
+			m3u8Body, err = fetchRawM3U8(liveM3U8)
+		}
+	}
 	if err != nil {
 		call.err = err
 		return "", err
@@ -88,7 +98,7 @@ func fetchRawM3U8(liveM3U8 string) (string, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
 		log.Println("upstream status:", resp.Status)
-		return "", global.ErrUpstreamStatus
+		return "", fmt.Errorf("%w: %s", global.ErrUpstreamStatus, resp.Status)
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if strings.HasPrefix(contentType, "video/") && !strings.Contains(contentType, "mpegurl") {

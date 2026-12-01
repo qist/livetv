@@ -41,7 +41,11 @@ func GetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 		return "", fmt.Errorf("empty youtube url")
 	}
 	if liveURL, ok := global.URLCache.Load(normalizedURL); ok {
-		return liveURL.(string), nil
+		if !liveURLExpired(liveURL.(string)) {
+			return liveURL.(string), nil
+		}
+		log.Println("cached url expired, re-resolving", normalizedURL)
+		global.URLCache.Delete(normalizedURL)
 	}
 	if cachedErr := getYtdlFailure(normalizedURL); cachedErr != nil {
 		log.Println("skip yt-dlp retry during backoff", normalizedURL)
@@ -55,7 +59,7 @@ func GetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 	}
 	defer finishYtdlCall(normalizedURL, call)
 
-	if liveURL, ok := global.URLCache.Load(normalizedURL); ok {
+	if liveURL, ok := global.URLCache.Load(normalizedURL); ok && !liveURLExpired(liveURL.(string)) {
 		call.liveURL = liveURL.(string)
 		return call.liveURL, nil
 	}

@@ -22,6 +22,8 @@ var (
 const (
 	maxFailures     = 3
 	failureCooldown = 12 * time.Hour
+	// Refresh cached URLs this long before their expire timestamp.
+	urlCacheRefreshAhead = 30 * time.Minute
 )
 
 func LoadChannelCache() {
@@ -42,6 +44,33 @@ func LoadChannelCache() {
 	}
 }
 
+func liveURLExpired(liveURL string) bool {
+	matched := expireRegex.FindStringSubmatch(liveURL)
+	if len(matched) < 2 {
+		return false
+	}
+	return time.Now().After(time.Unix(util.String2Int64(matched[1]), 0))
+}
+
+// liveURLNeedsRefresh reports whether a cached live URL should be re-resolved
+// by the periodic refresh job: it has no expire timestamp (so its validity is
+// unknown) or it expires within the refresh-ahead window.
+func liveURLNeedsRefresh(liveURL string, ahead time.Duration) bool {
+	matched := expireRegex.FindStringSubmatch(liveURL)
+	if len(matched) < 2 {
+		return true
+	}
+	return time.Now().After(time.Unix(util.String2Int64(matched[1]), 0).Add(-ahead))
+}
+
+// InvalidateYoutubeLiveM3U8 drops the cached live URL and playlist for a
+// channel so the next request resolves a fresh URL via yt-dlp.
+func InvalidateYoutubeLiveM3U8(cacheKey string) {
+	global.URLCache.Delete(cacheKey)
+	global.M3U8Cache.Delete(cacheKey)
+	clearYtdlFailure(cacheKey)
+}
+
 func UpdateURLCache() {
 	channels, err := GetAllChannel()
 	if err != nil {
@@ -57,6 +86,15 @@ func UpdateURLCache() {
 			}
 			delete(failedChannels, channelURL)
 			delete(channelFailures, channelURL)
+		}
+
+		// Drop URLs that are expired or about to expire so the refresh below
+		// actually re-resolves them instead of silently reusing the cache.
+		if cached, ok := global.URLCache.Load(channelURL); ok {
+			if liveURLNeedsRefresh(cached.(string), urlCacheRefreshAhead) {
+				log.Println("cached url expired or expiring soon, refreshing", channelURL)
+				global.URLCache.Delete(channelURL)
+			}
 		}
 
 		log.Println("caching", channelURL)

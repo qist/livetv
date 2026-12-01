@@ -80,7 +80,7 @@ func main() {
 	log.Println("LiveTV starting...")
 	go service.LoadChannelCache()
 	c := cron.New()
-	_, err = c.AddFunc("0 */4 * * *", service.UpdateURLCache)
+	_, err = c.AddFunc("*/30 * * * *", service.UpdateURLCache)
 	if err != nil {
 		log.Panicf("preloadCron: %s\n", err)
 	}

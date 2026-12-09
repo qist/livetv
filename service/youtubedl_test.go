@@ -72,3 +72,39 @@ func TestWithAndroidClientArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestWithAndroidClientArgsDropsCookieOptions(t *testing.T) {
+	args := []string{
+		"--js-runtimes", "deno",
+		"-f", "b", "-g", "{url}",
+		"--cookies", "data/cookies.txt",
+		"--add-header", "User-Agent: Test UA",
+		"--cookies-from-browser=chrome",
+	}
+	got := withAndroidClientArgs(args)
+	for i, arg := range got {
+		if arg == "--cookies" || arg == "--cookies-from-browser" ||
+			strings.HasPrefix(arg, "--cookies=") || strings.HasPrefix(arg, "--cookies-from-browser=") {
+			t.Fatalf("cookie option leaked into retry args at %d: %#v", i, got)
+		}
+		if arg == "data/cookies.txt" {
+			t.Fatalf("cookie value leaked into retry args: %#v", got)
+		}
+	}
+	// Non-cookie options (including option values that follow) must survive.
+	for _, keep := range []string{"deno", "-f", "b", "-g", "{url}", "--add-header", "User-Agent: Test UA"} {
+		found := false
+		for _, arg := range got {
+			if arg == keep {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("withAndroidClientArgs() dropped %q: %#v", keep, got)
+		}
+	}
+	if got[0] != "--extractor-args" || got[1] != "youtube:player-client=android" {
+		t.Fatalf("withAndroidClientArgs() missing android client args: %#v", got)
+	}
+}

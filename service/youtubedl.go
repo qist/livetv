@@ -125,7 +125,7 @@ func RealGetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 	stdout, stderr, err := runYtdlCommand(YtdlCmd, ytdlArgs, timeout)
 	if err != nil && shouldRetryWithAndroidClient(ytdlArgs, stderr) {
 		retryArgs := withAndroidClientArgs(ytdlArgs)
-		log.Println("[YTDL] requested format unavailable, retrying with android client")
+		log.Println("[YTDL] requested format unavailable, retrying with android client (cookies dropped: android does not support them)")
 		stdout, stderr, err = runYtdlCommand(YtdlCmd, retryArgs, timeout)
 	}
 	if err != nil {
@@ -178,10 +178,25 @@ func shouldRetryWithAndroidClient(args []string, stderr []byte) bool {
 		strings.Contains(text, "no video formats found")
 }
 
+// withAndroidClientArgs builds the retry args for the android client. Cookie
+// options are stripped because the android client does not support cookies:
+// newer yt-dlp skips the client entirely ("does not support cookies") when
+// cookies are passed, which makes the retry fail with "No video formats found".
 func withAndroidClientArgs(args []string) []string {
 	retryArgs := make([]string, 0, len(args)+2)
 	retryArgs = append(retryArgs, "--extractor-args", "youtube:player-client=android")
-	return append(retryArgs, args...)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--cookies" || arg == "--cookies-from-browser" {
+			i++ // also skip the option value
+			continue
+		}
+		if strings.HasPrefix(arg, "--cookies=") || strings.HasPrefix(arg, "--cookies-from-browser=") {
+			continue
+		}
+		retryArgs = append(retryArgs, arg)
+	}
+	return retryArgs
 }
 
 func hasPlayerClientArg(args []string) bool {

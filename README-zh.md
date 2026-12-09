@@ -87,6 +87,41 @@ yt-dlp的文档可以在这里找到=> [https://github.com/yt-dlp/yt-dlp](https:
 - cookies 会保存为数据目录下的 `cookies.txt`，权限为 600。
 - 仅支持由页面粘贴内容生成文件，不支持自定义路径或上传文件，避免路径风险。
 
+## 授权与安卓播放器客户端（`player-client=android`）
+
+结论：**yt-dlp 的安卓播放器客户端（`youtube:player-client=android`）不支持 cookies，因此无法使用授权。**“授权”和“安卓客户端”在当前 yt-dlp 中是互斥的。
+
+原因：
+
+- 只有配置了有效登录 cookies（包含 `LOGIN_INFO` 与 `SAPISID` 等）时，yt-dlp 才认为已登录；此时它会直接提示 `Skipping client "android" since it does not support cookies` 并跳过安卓客户端。
+- 旧的 OAuth 登录已被移除，会报 `Login with OAuth is no longer supported`。因此 YouTube 目前只有 cookies 这一条授权途径。
+- 各客户端对 cookies 的支持情况：
+  - 支持：`web`、`web_safari`、`web_embedded`、`web_music`、`web_creator`、`mweb`、`tv`、`tv_downgraded`、`tv_samsung`
+  - 不支持：`android`、`android_vr`、`ios`、`visionos`、`tv_simply`
+
+LiveTV 的自动兜底会剥掉 cookies，因此只适用于公开频道：
+
+- 当请求的格式不可用（`Requested format is not available` / `No video formats found`）时，LiveTV 会自动改用安卓客户端重试，并同时移除 `--cookies` / `--cookies-from-browser`（日志为 `retrying with android client (cookies dropped: android does not support them)`）。
+- 因此，**需要登录的频道走安卓兜底无法成功**：重试请求是未登录状态。
+- 如果在 `ytdl_args` 里自己写了 `--extractor-args 'youtube:player-client=...'`，自动兜底不会触发（不会覆盖你的选择）。
+
+需要授权的频道怎么配：
+
+1. 先在设置页粘贴登录后的 Netscape cookies，保存到 `data/cookies.txt`。
+2. 在 `ytdl_args` 中显式指定支持 cookies 的客户端，避免落到安卓兜底，例如：
+   ```bash
+   --js-runtimes node --remote-components ejs:npm --extractor-args 'youtube:player-client=tv,web' -f b -g {url}
+   ```
+   配置了有效登录 cookies 后，yt-dlp 的默认认证客户端就是 `tv_downgraded` + `web`；显式写出客户端主要是便于控制组合和排查。
+3. 先用命令行确认该频道有可用的单 URL 格式（LiveTV 使用 `-g` + `-f b`，要求输出单个音视频合一的流地址）：
+   ```bash
+   yt-dlp --cookies /opt/livetv/data/cookies.txt --js-runtimes node \
+     --extractor-args 'youtube:player-client=tv,web' -F '频道URL'
+   ```
+   若认证客户端只返回分离的音视频轨，`-f b` 仍然匹配不到，此时不存在“既授权又走安卓”的组合，只能更换客户端/格式或放弃该源。
+
+补充：安卓手机上的 IPTV 播放器只是读取 LiveTV 生成的 M3U/TXT 链接，链接本身没有鉴权，不需要授权；若开启了 TOKEN 功能，把 `?token=...` 一并带上即可。
+
 ## 新功能
 
 ### 1. 播放列表文件名（基础名）自定义

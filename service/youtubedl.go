@@ -123,10 +123,18 @@ func RealGetYoutubeLiveM3U8(youtubeURL string) (string, error) {
 	}
 	timeout := GetYtdlTimeout()
 	stdout, stderr, err := runYtdlCommand(YtdlCmd, ytdlArgs, timeout)
-	if err != nil && shouldRetryWithAndroidClient(ytdlArgs, stderr) {
-		retryArgs := withAndroidClientArgs(ytdlArgs)
-		log.Println("[YTDL] requested format unavailable, retrying with android client (cookies dropped: android does not support them)")
-		stdout, stderr, err = runYtdlCommand(YtdlCmd, retryArgs, timeout)
+	if err != nil && shouldRetryAfterFormatFailure(ytdlArgs, stderr) {
+		for _, retryArgs := range ytdlRetryArgs(ytdlArgs) {
+			if retryArgs[1] == "youtube:player-client=mweb" {
+				log.Println("[YTDL] requested format unavailable, retrying with mweb client (cookies kept: mweb supports them)")
+			} else {
+				log.Println("[YTDL] retrying with android client (cookies dropped: android does not support them)")
+			}
+			stdout, stderr, err = runYtdlCommand(YtdlCmd, retryArgs, timeout)
+			if err == nil {
+				break
+			}
+		}
 	}
 	if err != nil {
 		if len(stderr) > 0 {
@@ -164,18 +172,58 @@ func runYtdlCommand(cmdName string, args []string, timeout time.Duration) ([]byt
 	return stdout.Bytes(), stderr.Bytes(), runErr
 }
 
-// shouldRetryWithAndroidClient reports whether yt-dlp failed only because the
+// shouldRetryAfterFormatFailure reports whether yt-dlp failed only because the
 // default player clients returned no muxed (video+audio) format. For live
 // streams the tv/visionos clients often expose separate video/audio tracks,
-// so "-f b" cannot match anything; the android client still provides muxed
-// HLS formats. Skip the retry when the user already configured a client.
-func shouldRetryWithAndroidClient(args []string, stderr []byte) bool {
+// so "-f b" cannot match anything. Skip the retry when the user already
+// configured a client, since overriding it would ignore their choice.
+func shouldRetryAfterFormatFailure(args []string, stderr []byte) bool {
 	if hasPlayerClientArg(args) {
 		return false
 	}
+	return formatUnavailable(stderr)
+}
+
+// formatUnavailable reports whether yt-dlp failed because no format matched,
+// which is the only failure the client-switching retries can recover from.
+func formatUnavailable(stderr []byte) bool {
 	text := strings.ToLower(string(stderr))
 	return strings.Contains(text, "requested format is not available") ||
 		strings.Contains(text, "no video formats found")
+}
+
+// ytdlRetryArgs returns the argument sets to try after yt-dlp reports that no
+// format matched. A cookie session keeps its cookies and switches to mweb
+// (cookie-capable, muxed live HLS); the unauthenticated android client stays
+// as the last resort for public streams.
+func ytdlRetryArgs(args []string) [][]string {
+	retries := make([][]string, 0, 2)
+	if hasCookieOption(args) {
+		retries = append(retries, withMuxedClientArgs(args))
+	}
+	return append(retries, withAndroidClientArgs(args))
+}
+
+// hasCookieOption reports whether the args enable authentication via cookies,
+// either from LiveTV's cookies config or from manual ytdl_args.
+func hasCookieOption(args []string) bool {
+	for _, arg := range args {
+		if arg == "--cookies" || arg == "--cookies-from-browser" ||
+			strings.HasPrefix(arg, "--cookies=") || strings.HasPrefix(arg, "--cookies-from-browser=") {
+			return true
+		}
+	}
+	return false
+}
+
+// withMuxedClientArgs keeps cookies and switches to the mweb client. mweb
+// supports cookies (unlike android) and exposes muxed live HLS formats
+// (unlike the default authenticated tv_downgraded/web clients), so it can
+// satisfy "-f b" for login-required channels.
+func withMuxedClientArgs(args []string) []string {
+	retryArgs := make([]string, 0, len(args)+2)
+	retryArgs = append(retryArgs, "--extractor-args", "youtube:player-client=mweb")
+	return append(retryArgs, args...)
 }
 
 // withAndroidClientArgs builds the retry args for the android client. Cookie

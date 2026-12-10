@@ -99,26 +99,27 @@ yt-dlp的文档可以在这里找到=> [https://github.com/yt-dlp/yt-dlp](https:
   - 支持：`web`、`web_safari`、`web_embedded`、`web_music`、`web_creator`、`mweb`、`tv`、`tv_downgraded`、`tv_samsung`
   - 不支持：`android`、`android_vr`、`ios`、`visionos`、`tv_simply`
 
-LiveTV 的自动兜底会剥掉 cookies，因此只适用于公开频道：
+LiveTV 的自动兜底分两种情况：
 
-- 当请求的格式不可用（`Requested format is not available` / `No video formats found`）时，LiveTV 会自动改用安卓客户端重试，并同时移除 `--cookies` / `--cookies-from-browser`（日志为 `retrying with android client (cookies dropped: android does not support them)`）。
-- 因此，**需要登录的频道走安卓兜底无法成功**：重试请求是未登录状态。
+- **未配置 cookies**：当请求的格式不可用（`Requested format is not available` / `No video formats found`）时，自动改用安卓客户端重试。
+- **配置了 cookies**：先改用支持 cookies 的 `mweb` 客户端重试并**保留 cookies**（日志为 `retrying with mweb client (cookies kept: mweb supports them)`）；mweb 能给直播返回 91–96 这类音视频合一的 HLS，`-f b` 可以直接使用，同时保持登录态，不会触发机器人校验。若 mweb 仍失败，再退回安卓客户端并剥离 `--cookies` / `--cookies-from-browser`（日志为 `retrying with android client (cookies dropped: android does not support them)`），作为公开频道的最后兜底。
 - 如果在 `ytdl_args` 里自己写了 `--extractor-args 'youtube:player-client=...'`，自动兜底不会触发（不会覆盖你的选择）。
 
-需要授权的频道怎么配：
+因此，需要登录的频道可以直接依赖 mweb 兜底；若仍报需要授权，通常是 cookies 已失效，重新导出即可。
+
+仍然需要手动指定客户端时：
 
 1. 先在设置页粘贴登录后的 Netscape cookies，保存到 `data/cookies.txt`。
 2. 在 `ytdl_args` 中显式指定支持 cookies 的客户端，避免落到安卓兜底，例如：
    ```bash
-   --js-runtimes node --remote-components ejs:npm --extractor-args 'youtube:player-client=tv,web' -f b -g {url}
+   --js-runtimes node --remote-components ejs:npm --extractor-args 'youtube:player-client=mweb' -f b -g {url}
    ```
-   配置了有效登录 cookies 后，yt-dlp 的默认认证客户端就是 `tv_downgraded` + `web`；显式写出客户端主要是便于控制组合和排查。
 3. 先用命令行确认该频道有可用的单 URL 格式（LiveTV 使用 `-g` + `-f b`，要求输出单个音视频合一的流地址）：
    ```bash
    yt-dlp --cookies /opt/livetv/data/cookies.txt --js-runtimes node \
-     --extractor-args 'youtube:player-client=tv,web' -F '频道URL'
+     --extractor-args 'youtube:player-client=mweb' -F '频道URL'
    ```
-   若认证客户端只返回分离的音视频轨，`-f b` 仍然匹配不到，此时不存在“既授权又走安卓”的组合，只能更换客户端/格式或放弃该源。
+   若 mweb 也只返回分离的音视频轨，说明该源无法用单 URL 播放，只能更换客户端/格式或放弃该源。
 
 补充：安卓手机上的 IPTV 播放器只是读取 LiveTV 生成的 M3U/TXT 链接，链接本身没有鉴权，不需要授权；若开启了 TOKEN 功能，把 `?token=...` 一并带上即可。
 
